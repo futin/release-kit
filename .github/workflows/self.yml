@@ -63,6 +63,7 @@ jobs:
         futin/backlog-manager
         futin/guide-manager
         futin/ui-kit
+        futin/audit-manager
       kit-ref: ${{ github.ref_name }}
     secrets:
       token: ${{ secrets.BUMP_TOKEN }}
