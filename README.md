@@ -1,8 +1,8 @@
 # release-kit
 
-Shared CI and release parts for futin's Node apps: a reusable PR gate (`ci-node.yml`), an opt-in coverage gate (`tests-sync.yml`), a Conventional Commits PR-title checker, a reusable release workflow
-(`release.yml`) with the reader for the releases it cuts, and the ruleset plus merge settings that make `main` PR-only. Design: `claude-agents-dashboard`
-`docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
+Shared CI and release parts for futin's Node apps: a reusable PR gate (`ci-node.yml`), an opt-in coverage gate (`tests-sync.yml`), a Conventional Commits
+PR-title checker, a reusable release workflow (`release.yml`) with the reader for the releases it cuts, and the ruleset plus merge settings that make `main`
+PR-only. Design: `claude-agents-dashboard` `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
 
 | Path | What it is |
 |---|---|
@@ -10,10 +10,11 @@ Shared CI and release parts for futin's Node apps: a reusable PR gate (`ci-node.
 | `.github/workflows/tests-sync.yml` | reusable workflow: job `check` runs audit-manager's tests-sync gate on a PR (§Adopting the tests-sync gate) |
 | `.github/workflows/release.yml` | reusable workflow: job `release` tags and publishes every unreleased `feat\|fix\|perf` PR on `main` |
 | `.github/workflows/bump-consumers.yml` | reusable workflow: jobs `version` and `bump` open one bump PR per consumer that is behind the newest tag (§Bump PRs) |
-| `.github/workflows/self.yml` | this repo's own CI, releases and bump PRs, through `ci-node.yml`, `release.yml` and `bump-consumers.yml` |
+| `.github/workflows/self.yml` | this repo's own CI, releases, `v1` move and bump PRs, through `ci-node.yml`, `release.yml` and `bump-consumers.yml` |
 | `scripts/pr-title.mjs` | the CLI wrapper for the title rule (which lives in `src/conventional.ts`); reads `PR_TITLE` from the environment, exit 1 with the reason on a bad title |
 | `scripts/bump-consumer.mjs` | the per-consumer bump `bump-consumers.yml` runs: reads `PKG`, `REPOSITORY`, `CONSUMER`, `VERSION`, `VERSIONS`, `GH_TOKEN` from the environment |
 | `rulesets/main.json` | the `main-pr-only` ruleset |
+| `scripts/move-major.sh` | points the floating major tag (`v1`) at the newest `v1.x.y` and force-pushes it; the `move-v1` job runs it after every release |
 | `scripts/apply-repo-settings.sh` | squash-only merge settings, auto-merge allowed + create-or-update the ruleset; `--dry-run` prints the `gh` calls |
 | `src/release-cli.ts` | the `gh` adapter `release.yml` runs (`dist/esm/release-cli.js`): reads `TARGET_SHA`, `GITHUB_REPOSITORY`, `GH_TOKEN` from the environment |
 | `src/release.ts`, `src/conventional.ts`, `src/git.ts` | the release engine, the title/bump/tag-message rules and the one git launcher |
@@ -269,18 +270,19 @@ equal to its `uses:` ref, and `secrets: token: ${{ secrets.BUMP_TOKEN }}`.
 
 ## Moving `v1`
 
-Apps pin `@v1`, a lightweight tag that floats. The `vX.Y.Z` tags are cut by the `release` job (`self.yml`) when a `feat|fix|perf` PR merges, so do not tag
-them by hand. Only moving `v1` stays manual: once the run is green, point `v1` at the new version:
+Apps pin `@v1`, a lightweight tag that floats: GitHub resolves it each time a caller's run starts, so moving it changes what every `@v1` app runs from its
+next run on, with no change in the app. The `vX.Y.Z` tags are cut by the `release` job (`self.yml`) when a `feat|fix|perf` PR merges and never move; do
+not tag them by hand.
 
-```bash
-git fetch --tags && git tag -f v1 vX.Y.Z
-```
+`v1` moves by itself. After `release` on every push to `main`, the `move-v1` job (`self.yml`) runs `scripts/move-major.sh 1`: it fetches the tags, finds
+the newest `v1.x.y` (pre-releases and other majors never count) and, when `v1` names a different commit, re-points it there and force-pushes it. A push
+that cut no release finds `v1` already in place and pushes nothing, and a cancelled run is repaired by the next push.
 
-```bash
-git push -f origin v1
-```
+So a merged release reaches every `@v1` app at once. To roll one back, revert the change in a `fix:` PR: its release moves `v1` past the bad one. Moving
+`v1` back by hand does not stick, since the next push to `main` moves it forward to the newest tag again.
 
-A breaking change to the inputs or the job names gets `v2`; never move `v1` across one.
+A breaking change to the inputs or the job names gets `v2.0.0`, which never moves `v1`; apps opt in by changing `@v1` to `@v2`. The first `v2.0.0` also
+needs a `move-v2` job (`scripts/move-major.sh 2`) beside `move-v1`.
 
 ## Why
 

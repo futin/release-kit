@@ -346,3 +346,15 @@ test('the tests-sync check runs the tool from the app root, against origin/<base
 test('no run: in tests-sync.yml interpolates ${{ }}', { skip }, () => {
   for (const run of runs(load('tests-sync.yml').jobs.check)) assert.ok(!run.includes('${{'), `run: interpolates an expression:\n${run}`);
 });
+
+test('self.yml moves v1 after release, on push only, with contents: write, through scripts/move-major.sh 1', { skip }, () => {
+  const job = load('self.yml').jobs['move-v1'];
+  assert.ok(job, 'no move-v1 job');
+  assert.equal(job.needs, 'release');
+  assert.equal(job.if, "github.event_name == 'push'");
+  assert.deepEqual(job.permissions, { 'contents': 'write' });
+  const checkout = job.steps.find(s => (s.uses ?? '').startsWith('actions/checkout@'));
+  assert.equal(checkout.with.repository, undefined, 'it moves the kit\'s own tag');
+  assert.equal(checkout.with['fetch-depth'], '0', 'the tags must be there to compare');
+  assert.deepEqual(runs(job), ['scripts/move-major.sh 1']);
+});
