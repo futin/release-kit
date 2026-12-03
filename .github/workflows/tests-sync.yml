@@ -1,0 +1,93 @@
+# Reusable tests-sync gate (README §Adopting the tests-sync gate): fails a PR when a source file it changes is below the coverage thresholds of the caller's
+# `.tests-sync/plan.json`, or when the committed stamp is out of date. Callers use job id `tests-sync`, so the context a ruleset can require is
+# `tests-sync / check`. It keeps ci-node.yml's two rules (README §Why):
+#   - no job sets `name:` — it would replace the id in the reported context;
+#   - `check` is never conditioned at job level — on a push it ends green from a step, so the context always reports and is safe to require.
+# The tool is audit-manager's zero-dependency `skills/tests-sync` (it imports two files from `skills/audit`), sparse-checked out at `tool-ref` into `tool/`
+# beside the app in `app/`, never inside the app's work tree, where it would show up in the app's git status and diff.
+name: tests-sync
+
+on:
+  workflow_call:
+    inputs:
+      tool-ref:
+        description: The futin/audit-manager ref the tests-sync tool is taken from; pin a tag or sha to stop the gate changing under you.
+        type: string
+        default: main
+      measure:
+        description: When true, run the plan's suites in CI and gate on fresh numbers instead of the committed stamp (installs dependencies first).
+        type: boolean
+        default: false
+      node-version:
+        type: string
+        default: '22'
+      install-command:
+        description: Measure mode only. Overrides lockfile detection when set.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide
+        id: decide
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "push — tests-sync gate is PR-only (no base to diff)"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.decide.outputs.run == 'true'
+        uses: actions/checkout@v5
+        with:
+          path: app
+          # The gate diffs against the merge base with the PR's base branch, which a shallow clone does not have.
+          fetch-depth: 0
+      - if: steps.decide.outputs.run == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: futin/audit-manager
+          ref: ${{ inputs.tool-ref }}
+          path: tool
+          sparse-checkout: |
+            skills/audit
+            skills/tests-sync
+      - if: steps.decide.outputs.run == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+          # v5 defaults this on, and it then looks for the packageManager binary (pnpm) before corepack has installed it.
+          package-manager-cache: false
+      - name: Install
+        if: steps.decide.outputs.run == 'true' && inputs.measure
+        working-directory: app
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          corepack enable
+          if [ -n "$INSTALL_COMMAND" ]; then
+            bash -c "$INSTALL_COMMAND"
+          elif [ -f pnpm-lock.yaml ]; then
+            pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "no lockfile — install skipped"
+          fi
+      - name: Check
+        if: steps.decide.outputs.run == 'true'
+        working-directory: app
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          MEASURE: ${{ inputs.measure }}
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          args=(check --base "origin/$BASE_REF")
+          if [ "$MEASURE" = "true" ]; then args+=(--measure); fi
+          node ../tool/skills/tests-sync/tools/tests-sync.mjs "${args[@]}"
