@@ -42,7 +42,7 @@ test('ci-node.yml has exactly the jobs checks, pr-title, skills', { skip }, () =
 });
 
 test('no job sets name: (it would rename the required ci / <job> context)', { skip }, () => {
-  for (const file of ['ci-node.yml', 'release.yml', 'self.yml', 'bump-consumers.yml']) {
+  for (const file of ['ci-node.yml', 'release.yml', 'self.yml', 'bump-consumers.yml', 'tests-sync.yml']) {
     for (const [id, job] of Object.entries(load(file).jobs)) assert.equal(job.name, undefined, `${file} job ${id} sets name`);
   }
 });
@@ -113,7 +113,7 @@ test('self.yml calls ci-node.yml from a job whose id is ci', { skip }, () => {
 });
 
 test('every setup-node step turns off its package-manager cache (it runs before corepack puts pnpm on PATH)', { skip }, () => {
-  for (const file of ['ci-node.yml', 'bump-consumers.yml']) {
+  for (const file of ['ci-node.yml', 'bump-consumers.yml', 'tests-sync.yml']) {
     for (const [id, job] of Object.entries(load(file).jobs)) {
       for (const step of job.steps.filter(s => (s.uses ?? '').startsWith('actions/setup-node@'))) {
         assert.equal(step.with?.['package-manager-cache'], 'false', `${file} job ${id}: setup-node would look for the packageManager binary`);
@@ -283,4 +283,66 @@ test('self.yml bumps the three apps and ui-kit after release, on push, from the 
   const consumers = job.with.consumers.split('\n').map(l => l.trim()).filter(Boolean);
   assert.deepEqual(consumers, ['futin/claude-agents-dashboard', 'futin/backlog-manager', 'futin/guide-manager', 'futin/ui-kit']);
   assert.match(job.secrets.token, /^\$\{\{ secrets\.BUMP_TOKEN \}\}$/);
+});
+
+test('tests-sync.yml declares exactly the four workflow_call inputs and their defaults', { skip }, () => {
+  const inputs = load('tests-sync.yml').on.workflow_call.inputs;
+  assert.deepEqual(Object.keys(inputs).sort(), ['install-command', 'measure', 'node-version', 'tool-ref']);
+  assert.equal(inputs['tool-ref'].default, 'main');
+  assert.equal(inputs.measure.type, 'boolean');
+  assert.equal(inputs.measure.default, 'false');
+  assert.equal(inputs['node-version'].default, '22');
+  assert.equal(inputs['install-command'].default, '');
+});
+
+test('tests-sync.yml has one job, check, never conditioned at job level, under contents: read', { skip }, () => {
+  const wf = load('tests-sync.yml');
+  assert.deepEqual(Object.keys(wf.jobs), ['check']);
+  assert.equal(wf.jobs.check.if, undefined, 'a skipped check job would let a ruleset requiring tests-sync / check pass a push-only run unseen');
+  assert.deepEqual(wf.permissions, { contents: 'read' });
+});
+
+test('tests-sync decides on the event first and every later step waits on that decision', { skip }, () => {
+  const [decide, ...rest] = load('tests-sync.yml').jobs.check.steps;
+  assert.equal(decide.id, 'decide');
+  assert.ok(decide.run.includes('push — tests-sync gate is PR-only'));
+  for (const step of rest) assert.match(step.if ?? '', /steps\.decide\.outputs\.run == 'true'/, `step ${step.name ?? step.uses} runs on a push`);
+});
+
+test('tests-sync checks the app out with full history into app/ and the tool sparse into tool/ at tool-ref', { skip }, () => {
+  const checkouts = load('tests-sync.yml').jobs.check.steps.filter(s => (s.uses ?? '').startsWith('actions/checkout@'));
+  assert.equal(checkouts.length, 2);
+  const [app, tool] = checkouts;
+  assert.equal(app.with.repository, undefined, 'the first checkout is the app');
+  assert.equal(app.with.path, 'app');
+  assert.equal(app.with['fetch-depth'], '0', 'the gate needs the merge base with the PR base');
+  assert.equal(tool.with.repository, 'futin/audit-manager');
+  assert.match(tool.with.ref, /inputs\.tool-ref/);
+  assert.equal(tool.with.path, 'tool', 'the tool must sit beside the app, never inside its work tree');
+  const sparse = tool.with['sparse-checkout'].split('\n').map(l => l.trim()).filter(Boolean);
+  assert.deepEqual(sparse.sort(), ['skills/audit', 'skills/tests-sync']);
+});
+
+test('tests-sync installs only in measure mode, with lockfile detection, in the app', { skip }, () => {
+  const install = load('tests-sync.yml').jobs.check.steps.find(s => s.name === 'Install');
+  assert.ok(install, 'no Install step');
+  assert.match(install.if, /inputs\.measure/);
+  assert.equal(install['working-directory'], 'app');
+  assert.ok(install.run.includes('pnpm-lock.yaml') && install.run.includes('package-lock.json') && install.run.includes('no lockfile — install skipped'));
+  assert.match(install.env.INSTALL_COMMAND, /inputs\.install-command/);
+});
+
+test('the tests-sync check runs the tool from the app root, against origin/<base_ref>, with base and mode through env only', { skip }, () => {
+  const step = load('tests-sync.yml').jobs.check.steps.find(s => s.name === 'Check');
+  assert.ok(step, 'no Check step');
+  assert.equal(step['working-directory'], 'app');
+  assert.ok(step.run.includes('node ../tool/skills/tests-sync/tools/tests-sync.mjs'));
+  assert.ok(step.run.includes('--base "origin/$BASE_REF"'));
+  assert.ok(step.run.includes('--measure'));
+  assert.equal(step.env.BASE_REF, '${{ github.base_ref }}');
+  assert.equal(step.env.MEASURE, '${{ inputs.measure }}');
+});
+
+test('no run: in tests-sync.yml interpolates ${{ }}', { skip }, () => {
+  for (const run of runs(load('tests-sync.yml').jobs.check)) assert.ok(!run.includes('${{'), `run: interpolates an expression:\n${run}`);
 });

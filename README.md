@@ -1,12 +1,13 @@
 # release-kit
 
-Shared CI and release parts for futin's Node apps: a reusable PR gate (`ci-node.yml`), a Conventional Commits PR-title checker, a reusable release workflow
+Shared CI and release parts for futin's Node apps: a reusable PR gate (`ci-node.yml`), an opt-in coverage gate (`tests-sync.yml`), a Conventional Commits PR-title checker, a reusable release workflow
 (`release.yml`) with the reader for the releases it cuts, and the ruleset plus merge settings that make `main` PR-only. Design: `claude-agents-dashboard`
 `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
 
 | Path | What it is |
 |---|---|
 | `.github/workflows/ci-node.yml` | reusable workflow: jobs `checks`, `pr-title`, `skills` |
+| `.github/workflows/tests-sync.yml` | reusable workflow: job `check` runs audit-manager's tests-sync gate on a PR (§Adopting the tests-sync gate) |
 | `.github/workflows/release.yml` | reusable workflow: job `release` tags and publishes every unreleased `feat\|fix\|perf` PR on `main` |
 | `.github/workflows/bump-consumers.yml` | reusable workflow: jobs `version` and `bump` open one bump PR per consumer that is behind the newest tag (§Bump PRs) |
 | `.github/workflows/self.yml` | this repo's own CI, releases and bump PRs, through `ci-node.yml`, `release.yml` and `bump-consumers.yml` |
@@ -62,6 +63,34 @@ Shared CI and release parts for futin's Node apps: a reusable PR gate (`ci-node.
    then the same without `--dry-run`. It is idempotent: a second run updates the ruleset in place.
 
 Applying the ruleset before step 3 risks requiring a context that never reports, which leaves every PR pending — and the ruleset has no bypass.
+
+## Adopting the tests-sync gate
+
+`tests-sync.yml` fails a PR when a source file it changes is below the coverage thresholds of the app's `.tests-sync/plan.json` (default lines 80,
+branches 70; set `threshold` in the plan to change them), or when the committed coverage stamp no longer matches the code. Files the PR does not touch are
+reported as `info:` lines and never fail it. The tool is audit-manager's zero-dependency `skills/tests-sync`, checked out at `tool-ref`; nothing is
+installed in the app unless `measure` is on.
+
+1. In the app, run `/tests-sync` once: it writes the plan from the app's test runners. Commit the plan, then stamp:
+   `node <audit-manager>/skills/tests-sync/tools/tests-sync.mjs measure --stamp`.
+2. Add a job beside `ci` in the app's `ci.yml`:
+
+   ```yaml
+     tests-sync:
+       uses: futin/release-kit/.github/workflows/tests-sync.yml@v1
+   ```
+
+   The job id **must** be `tests-sync` (the context is then `tests-sync / check`) and must not set `name:` or `if:`: the job ends green on a push by itself.
+   Optional inputs: `tool-ref` (the audit-manager ref the tool comes from, default `main`; pin a tag or sha to stop the gate changing under you),
+   `measure`, `node-version` (default `22`), `install-command` (measure mode only; same lockfile detection as `ci-node.yml`).
+3. Pick a mode:
+   - **stamp** (default): CI reads the committed `.tests-sync/snapshot.json` and runs no tests, so it takes seconds. Every PR that touches sources, tests,
+     the plan or its `config` files ends with `measure --stamp` as its own last commit, run after taking the base; a `snapshot.json` conflict is resolved by
+     re-stamping, never by hand.
+   - **`measure: true`**: CI installs the app and runs the plan's suites, gating on fresh numbers. No stamp commit and no stamp conflicts, at the cost of a
+     full test run per PR.
+4. Open a PR with it, read the context off it (`gh pr checks <n>` shows `tests-sync / check`), then decide whether to require it. `rulesets/main.json` is
+   shared by every app and names only the three `ci / …` contexts, so requiring `tests-sync / check` is a per-repo ruleset change, not this kit's.
 
 ## Adopting releases
 
