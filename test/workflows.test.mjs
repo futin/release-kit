@@ -47,10 +47,10 @@ test('no job sets name: (it would rename the required ci / <job> context)', { sk
   }
 });
 
-test('checks and skills are never conditioned at job level', { skip }, () => {
+test('checks is never conditioned at job level, and skills only on the app having a skills suite', { skip }, () => {
   const { jobs } = load('ci-node.yml');
   assert.equal(jobs.checks.if, undefined, 'a skipped checks job reports success for the same head sha');
-  assert.equal(jobs.skills.if, undefined, 'ci / skills must report in every app');
+  assert.equal(jobs.skills.if, "inputs.skills-command != ''", 'a condition on the event would let a title edit turn a red skills run green');
 });
 
 test('the PR title never reaches a shell through ${{ }} interpolation', { skip }, () => {
@@ -101,7 +101,6 @@ test('skills handles push before it reads a PR base sha', { skip }, () => {
   const eventCheck = script.indexOf('GITHUB_EVENT_NAME');
   assert.ok(eventCheck >= 0, 'no event-name branch');
   assert.ok(eventCheck < script.indexOf('BASE_SHA'), 'base sha read before the event-name branch');
-  assert.ok(script.includes('no skills suite'));
 });
 
 test('self.yml calls ci-node.yml from a job whose id is ci', { skip }, () => {

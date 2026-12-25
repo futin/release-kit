@@ -289,8 +289,9 @@ needs a `move-v2` job (`scripts/move-major.sh 2`) beside `move-v1`.
 
 - **Contexts are `ci / <job>`.** A reusable workflow's jobs report as `<caller job id> / <called job id>`. Any `name:` on a job replaces the id in that
   string, and the ruleset would wait for a context that never comes.
-- **`checks` and `skills` are never conditioned at job level** — not on the event, not on the action. A skipped job reports success for the head sha. If
+- **`checks` and `skills` are never conditioned at job level on the event or its action.** A skipped job reports success for the head sha. If
   `checks` were skipped on `edited`, a PR whose checks failed could be turned green by editing its title. `pr-title` is the one exception (skipped on
-  `push`, where there is no title).
+  `push`, where there is no title). `skills` is skipped in an app that passes no `skills-command`: that is the same on every run of a sha, so it cannot hide a
+  red run, and it saves a private repo the whole minute GitHub bills for an empty job.
 - **The title never enters a `run:` through `${{ }}`.** It reaches the checker only through the `PR_TITLE` environment variable, so a title like
   `` ci: `id` $(id) `` stays text.
